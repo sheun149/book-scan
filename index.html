@@ -21,15 +21,11 @@
   <section class="screen" id="s-camera">
     <div class="cam-stage nocam" id="camStage">
       <video id="cam" playsinline muted autoplay></video>
-      <div class="viewwrap" id="viewwrap">
-        <div class="guide" id="guide">
-          <div class="gframe"></div>
-          <div class="gdiv"></div>
-          <i class="gc tl"></i><i class="gc tr"></i><i class="gc bl"></i><i class="gc br"></i>
-          <div class="gmode" id="gmode">양면 2페이지 · 자동 인식</div>
-        </div>
-      </div>
       <div class="vignette"></div>
+      <canvas class="camquad" id="camQuad" aria-hidden="true"></canvas>
+      <div class="camhint" id="camHint" hidden>
+        <span class="ico s14" data-i="scan"></span><span id="camHintTxt">책을 화면 안에 비추면 알아서 잡아요 · 네모 칸에 맞출 필요 없어요</span>
+      </div>
       <div class="cam-motion" id="motionBar"></div>
       <div class="camfallback" id="camFallback" hidden>
         <div class="cf-card">
@@ -69,8 +65,8 @@
         <div class="ac-row">
           <div class="ac-ic"><span class="ico s18" data-i="scan"></span></div>
           <div class="ac-t">
-            <b>자동 스캔</b>
-            <span>펼쳐 두고 넘기기만 하면 알아서 찍어요</span>
+            <b>자동 스캔 · 연속 촬영</b>
+            <span>넘길 때마다 찰칵 · 찍은 뒤에도 카메라에 그대로 있어요</span>
           </div>
           <button class="switch on" id="autoSwitch" role="switch" aria-checked="true"><i></i></button>
         </div>
@@ -257,7 +253,7 @@
       <div class="emptycard" id="emptyCard">
         <div class="eic"><span class="ico" data-i="books"></span></div>
         <b>아직 스캔한 책이 없어요</b>
-        <p>책을 펼쳐 두고 넘기기만 하면 자동으로 찍히고, 4점 원근 보정과 한글 OCR까지 한 번에 돼요.</p>
+        <p>책을 펼쳐 두고 넘기기만 하면 찰칵찰칵 계속 찍히고, 책 영역을 알아서 잡아 4점 보정과 한글 OCR까지 한 번에 돼요.</p>
         <button class="btn primary" id="emptyScan"><span class="ico" data-i="camera"></span>＋ 새 책 스캔</button>
       </div>
 
@@ -412,7 +408,7 @@
       <button class="switch on" id="setSound" role="switch" aria-checked="true"><i></i></button>
     </div>
     <div class="setrow">
-      <div class="k"><b>바로 저장</b><span>편집 화면 없이 자동 인식·필터 그대로 저장 (연속 스캔용)</span></div>
+      <div class="k"><b>바로 저장</b><span>수동 셔터도 보정 화면 없이 자동 인식·필터 그대로 저장</span></div>
       <button class="switch" id="setQuick" role="switch" aria-checked="false"><i></i></button>
     </div>
     <div class="setrow">

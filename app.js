@@ -9,7 +9,7 @@
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const MONTH = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
   function fmtSize(bytes) {
     if (!bytes) return '0MB';
@@ -83,8 +83,8 @@
     book: null,
     pages: [],
     library: { books: [], folder: '', query: '' },
-    cam: { stream: null, on: false, torch: false, timer: 0, flash: 'auto' },
-    auto: { on: true, phase: 'idle', armed: false, stillSince: 0, motion: 0, prev: null, capturing: false, hold: 800, shootAt: 0 },
+    cam: { stream: null, on: false, torch: false, timer: 0, flash: 'auto', det: null, res: { w: 0, h: 0 } },
+    auto: { on: true, phase: 'idle', armed: false, stillSince: 0, motion: 0, prev: null, capturing: false, hold: 800, shootAt: 0, pendingArm: false, saved: 0 },
     edit: null,
     editQueue: [],
     ocr: { running: false, view: 'all', results: [], worker: null },
@@ -340,8 +340,10 @@
   /* ============================ camera ============================ */
   const video = $('#cam');
   const camStage = $('#camStage');
-  const guideEl = $('#guide');
-  const viewwrap = $('#viewwrap');
+  const quadCanvas = $('#camQuad');
+  const quadCtx = quadCanvas ? quadCanvas.getContext('2d') : null;
+  const camHint = $('#camHint');
+  const camHintTxt = $('#camHintTxt');
   let loopT = null;
 
   function syncCamHeader() {
@@ -351,10 +353,9 @@
   }
   function applyModeUI() {
     const single = S.settings.mode === 'single';
-    viewwrap.classList.toggle('single', single);
     $('#modeTxt').textContent = single ? '1면' : '2면';
     $('#modeBtn').classList.toggle('on', !single);
-    $('#gmode').textContent = single ? '1페이지 · 자동 인식' : '양면 2페이지 · 자동 인식';
+    updateCamHint();
   }
   function syncAutoSwitch() {
     const on = S.auto.on && S.cam.on;
@@ -369,7 +370,7 @@
     idle: { t: '카메라를 준비하는 중', s: '잠시만요', icon: 'scan' },
     detect: { t: '책 넘김 감지 중', s: '책장을 넘기면 자동으로 찍어요', icon: 'scan' },
     hold: { t: '정지 확인중', s: '페이지가 멈췄는지 확인하는 중', icon: 'timer' },
-    shot: { t: '자동 촬영 완료', s: '다음 장을 넘겨 주세요', icon: 'check' },
+    shot: { t: '찰칵 · 저장했어요', s: '다음 장을 넘겨 주세요', icon: 'check' },
     off: { t: '자동 스캔 꺼짐', s: '셔터를 눌러 직접 찍어 주세요', icon: 'scan' },
     nocam: { t: '카메라 꺼짐', s: '사진을 불러와 스캔할 수 있어요', icon: 'image' },
     wait: { t: '넘김을 기다리는 중', s: '책장을 한 번 넘겨 주세요', icon: 'scan' }
@@ -440,6 +441,62 @@
     syncAutoSwitch();
   }
 
+  /* --- 고해상도 + 연속 자동초점 요청 --- */
+  const CAM_ATTEMPTS = [
+    { audio: false, video: {
+      facingMode: { ideal: 'environment' },
+      width: { ideal: 2160 }, height: { ideal: 3840 },
+      frameRate: { ideal: 30 },
+      focusMode: { ideal: 'continuous' },
+      resizeMode: { ideal: 'none' }
+    } },
+    { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+    { audio: false, video: { facingMode: 'environment' } },
+    { audio: false, video: true }
+  ];
+  function withTimeout(p, ms) {
+    return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej({ name: 'TimeoutError' }), ms))]);
+  }
+  async function openStream() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw { name: 'NoAPI' };
+    let last = null;
+    for (let i = 0; i < CAM_ATTEMPTS.length; i++) {
+      try { return await withTimeout(navigator.mediaDevices.getUserMedia(CAM_ATTEMPTS[i]), 9000); }
+      catch (e) {
+        last = e;
+        const n = (e && e.name) || '';
+        if (n === 'NotAllowedError' || n === 'SecurityError' || n === 'TimeoutError') throw e;
+      }
+    }
+    throw last || { name: 'NotFoundError' };
+  }
+  /* 스트림이 저해상도로 열렸으면 기기가 지원하는 최대치까지 끌어올리고, 연속 자동초점을 요청 */
+  async function boostStream(stream) {
+    const track = stream.getVideoTracks()[0];
+    if (!track) return;
+    let caps = {};
+    try { caps = (track.getCapabilities ? track.getCapabilities() : {}) || {}; } catch (e) { caps = {}; }
+    let cur = {};
+    try { cur = (track.getSettings ? track.getSettings() : {}) || {}; } catch (e) {}
+    const longNow = Math.max(cur.width || 0, cur.height || 0);
+    const longMax = Math.max((caps.width && caps.width.max) || 0, (caps.height && caps.height.max) || 0);
+    if (longMax && longNow && longNow < longMax * 0.88) {
+      const ar = (cur.width && cur.height) ? cur.width / cur.height : 9 / 16;
+      const longWant = Math.min(longMax, 2600);
+      const w = Math.round(longWant * Math.min(1, ar));
+      const h = Math.round(longWant * Math.min(1, 1 / ar));
+      try { await track.applyConstraints({ width: { ideal: w }, height: { ideal: h } }); } catch (e) {}
+    }
+    const fm = caps.focusMode || [];
+    if (fm.indexOf('continuous') >= 0) {
+      try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+    }
+    const exp = caps.exposureMode || [];
+    if (exp.indexOf('continuous') >= 0) {
+      try { await track.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] }); } catch (e) {}
+    }
+  }
+
   async function startCamera() {
     stopCamera();
     $('#camFallback').hidden = true;
@@ -447,26 +504,27 @@
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camFail({ name: 'NoAPI' }); return false; }
     setPhase('idle');
     try {
-      const stream = await Promise.race([
-        navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
-        }),
-        new Promise((_, rej) => setTimeout(() => rej({ name: 'TimeoutError' }), 9000))
-      ]);
+      const stream = await openStream();
       S.cam.stream = stream;
       S.cam.on = true;
       S.cam.track = stream.getVideoTracks()[0];
-      const caps = (S.cam.track && S.cam.track.getCapabilities) ? S.cam.track.getCapabilities() : {};
+      const caps = (S.cam.track && S.cam.track.getCapabilities) ? (S.cam.track.getCapabilities() || {}) : {};
       S.cam.torchCap = !!caps.torch;
-      video.srcObject = stream;
-      try { await Promise.race([video.play(), sleep(1500)]); } catch (e) { /* 자동재생 실패해도 프레임은 온다 */ }
+      S.cam.res = { w: 0, h: 0 };
+      try { video.srcObject = stream; } catch (e) {}
+      try { await Promise.race([video.play(), sleep(1600)]); } catch (e) { /* 자동재생 실패해도 프레임은 온다 */ }
+      for (let i = 0; i < 14 && !video.videoWidth; i++) await sleep(120);
       camStage.classList.remove('nocam');
       camStage.classList.add('live');
       $('#camFallback').hidden = true;
+      await boostStream(stream);
+      await sleep(240);
+      S.cam.res = { w: video.videoWidth, h: video.videoHeight };
       syncAutoSwitch();
       if (S.auto.on) setPhase('wait'); else setPhase('off');
       startLoop();
+      startOverlay();
+      updateCamHint();
       return true;
     } catch (err) {
       camFail(err);
@@ -475,11 +533,277 @@
   }
   function stopCamera() {
     if (loopT) { clearInterval(loopT); loopT = null; }
+    stopOverlay();
     if (S.cam.stream) { S.cam.stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} }); }
     S.cam.stream = null; S.cam.on = false; S.cam.track = null;
+    S.cam.det = null;
     S.auto.prev = null; S.auto.armed = false; S.auto.stillSince = 0; S.auto.motion = 0;
-    S.auto.capturing = false;
+    S.auto.capturing = false; S.auto.pendingArm = false;
+    camDet.quad = null; camDet.at = 0; camDet.fills = false;
+    disp.quad = null; disp.alpha = 0;
+    if (quadCtx) quadCtx.clearRect(0, 0, quadCanvas.width, quadCanvas.height);
+    if (camHint) camHint.hidden = true;
     try { video.srcObject = null; } catch (e) {}
+  }
+
+  /* ============================ 책 영역 실시간 인식 ============================ */
+  /* 고정 네모 대신, 프레임에서 가장 큰 밝은 종이 덩어리를 찾아 4점 외곽선을 그린다 */
+  const detCanvas = document.createElement('canvas');
+  const detCtx = detCanvas.getContext('2d', { willReadFrequently: true });
+  let detGray = null, detMask = null, detLab = null, detStack = null, detN = 0;
+  const camDet = { quad: null, at: 0, fills: false, score: 0 };
+  const disp = { quad: null, alpha: 0 };
+
+  function otsuThresh(hist, total) {
+    let sum = 0;
+    for (let v = 0; v < 256; v++) sum += v * hist[v];
+    let sumB = 0, wB = 0, best = -1, th = 128;
+    for (let v = 0; v < 256; v++) {
+      wB += hist[v];
+      if (!wB) continue;
+      const wF = total - wB;
+      if (!wF) break;
+      sumB += v * hist[v];
+      const mB = sumB / wB, mF = (sum - sumB) / wF;
+      const between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > best) { best = between; th = v; }
+    }
+    return th;
+  }
+  function polyArea(q) {
+    let a = 0;
+    for (let i = 0; i < q.length; i++) {
+      const p = q[i], r = q[(i + 1) % q.length];
+      a += p[0] * r[1] - r[0] * p[1];
+    }
+    return Math.abs(a) / 2;
+  }
+  function quadConvex(q) {
+    let sign = 0;
+    for (let i = 0; i < 4; i++) {
+      const a = q[i], b = q[(i + 1) % 4], c = q[(i + 2) % 4];
+      const cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      if (Math.abs(cr) < 1e-6) return false;
+      const s = cr > 0 ? 1 : -1;
+      if (!sign) sign = s; else if (s !== sign) return false;
+    }
+    return true;
+  }
+  /* src: video 또는 canvas. 좌표는 프레임 기준 퍼센트(0~100) 4점, tl→tr→br→bl */
+  function findPageQuad(src, sw, sh) {
+    sw = sw || 100; sh = sh || 100;
+    if (!sw || !sh) return null;
+    const dw = 240;
+    const dh = Math.max(120, Math.round(dw * sh / sw));
+    if (detCanvas.width !== dw || detCanvas.height !== dh) { detCanvas.width = dw; detCanvas.height = dh; }
+    try { detCtx.drawImage(src, 0, 0, dw, dh); } catch (e) { return null; }
+    let data;
+    try { data = detCtx.getImageData(0, 0, dw, dh).data; } catch (e) { return null; }
+    const n = dw * dh;
+    if (detN !== n) {
+      detGray = new Uint8Array(n); detMask = new Uint8Array(n);
+      detLab = new Int32Array(n); detStack = new Int32Array(n); detN = n;
+    }
+    const hist = new Uint32Array(256);
+    for (let i = 0, j = 0; j < n; i += 4, j++) {
+      const g = (data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114) | 0;
+      detGray[j] = g; hist[g]++;
+    }
+    const th = otsuThresh(hist, n);
+    const lab = detLab, mask = detMask, stack = detStack;
+    lab.fill(0);
+    for (let j = 0; j < n; j++) mask[j] = detGray[j] > th ? 1 : 0;
+
+    let bestId = 0, bestCount = 0, bx0 = 0, bx1 = 0, by0 = 0, by1 = 0;
+    let id = 0;
+    for (let s = 0; s < n; s++) {
+      if (!mask[s] || lab[s]) continue;
+      id++;
+      let sp = 0; stack[sp++] = s; lab[s] = id;
+      let count = 0, minX = dw, maxX = -1, minY = dh, maxY = -1;
+      while (sp) {
+        const p = stack[--sp];
+        const y = (p / dw) | 0, x = p - y * dw;
+        count++;
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = y + dy; if (yy < 0 || yy >= dh) continue;
+          const row = yy * dw;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            const xx = x + dx; if (xx < 0 || xx >= dw) continue;
+            const q = row + xx;
+            if (mask[q] && !lab[q]) { lab[q] = id; stack[sp++] = q; }
+          }
+        }
+      }
+      if (count > bestCount) { bestCount = count; bestId = id; bx0 = minX; bx1 = maxX; by0 = minY; by1 = maxY; }
+    }
+    if (!bestId) return null;
+    const bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
+    if (bestCount < n * 0.05) return null;
+    if (bw < dw * 0.16 || bh < dh * 0.16) return null;
+    const fills = (bw > dw * 0.96 && bh > dh * 0.96);
+
+    // 네 꼭짓점: 덩어리 안 극값 픽셀들을 6% 범위에서 평균해 흲들림을 줄인다
+    const tol = Math.max(1.6, Math.min(bw, bh) * 0.06);
+    const bx = [0, 0, 0, 0], by = [0, 0, 0, 0], bc = [0, 0, 0, 0];
+    let s0 = -1e9, s1 = -1e9, s2 = -1e9, s3 = -1e9;
+    for (let y = by0; y <= by1; y++) {
+      const row = y * dw;
+      for (let x = bx0; x <= bx1; x++) {
+        if (lab[row + x] !== bestId) continue;
+        const a = -(x + y), b = x - y, c = x + y, d = y - x;
+        if (a > s0) s0 = a; if (b > s1) s1 = b; if (c > s2) s2 = c; if (d > s3) s3 = d;
+      }
+    }
+    for (let y = by0; y <= by1; y++) {
+      const row = y * dw;
+      for (let x = bx0; x <= bx1; x++) {
+        if (lab[row + x] !== bestId) continue;
+        if (-(x + y) >= s0 - tol) { bx[0] += x; by[0] += y; bc[0]++; }
+        if (x - y >= s1 - tol) { bx[1] += x; by[1] += y; bc[1]++; }
+        if (x + y >= s2 - tol) { bx[2] += x; by[2] += y; bc[2]++; }
+        if (y - x >= s3 - tol) { bx[3] += x; by[3] += y; bc[3]++; }
+      }
+    }
+    const q = [];
+    for (let k = 0; k < 4; k++) {
+      if (!bc[k]) return null;
+      q.push([bx[k] / bc[k], by[k] / bc[k]]);
+    }
+    if (!quadConvex(q)) return null;
+    const area = polyArea(q);
+    if (area < n * 0.045) return null;
+    if (area / (bw * bh) < 0.55) return null;
+
+    const cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4;
+    const cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4;
+    const out = q.map(p => {
+      const dx = p[0] - cx, dy = p[1] - cy;
+      const L = Math.hypot(dx, dy) || 1;
+      return [clamp((p[0] + dx / L * 1.0) / dw * 100, 0, 100), clamp((p[1] + dy / L * 1.0) / dh * 100, 0, 100)];
+    });
+    return { quad: out, fills: fills, score: bestCount / n, th: th };
+  }
+
+  let detAt = 0;
+  function detectNow() {
+    if (!S.cam.on || !video.videoWidth || video.readyState < 2) return;
+    if (!S.cam.res.w) S.cam.res = { w: video.videoWidth, h: video.videoHeight };
+    const now = performance.now();
+    if (now - detAt < 300) return;
+    detAt = now;
+    let r = null;
+    try { r = findPageQuad(video, video.videoWidth, video.videoHeight); } catch (e) { r = null; }
+    if (r && !r.fills) {
+      camDet.quad = r.quad; camDet.at = now; camDet.fills = false; camDet.score = r.score;
+    } else {
+      camDet.quad = null;
+      camDet.fills = !!(r && r.fills);
+      camDet.at = r ? now : 0;
+      camDet.score = r ? r.score : 0;
+    }
+    S.cam.det = { quad: camDet.quad, at: camDet.at, fills: camDet.fills, score: camDet.score };
+    updateCamHint();
+  }
+
+  function updateCamHint() {
+    if (!camHint || !camHintTxt) return;
+    if (!S.cam.on) { camHint.hidden = true; return; }
+    camHint.hidden = false;
+    const fresh = camDet.quad && performance.now() - camDet.at < 1500;
+    if (fresh) {
+      camHint.classList.add('found');
+      camHintTxt.textContent = '책을 잡았어요 · 넘기면 자동으로 찍혀요';
+    } else if (camDet.fills) {
+      camHint.classList.add('found');
+      camHintTxt.textContent = '화면 전체가 책이에요 · 넘기면 찍혀요';
+    } else {
+      camHint.classList.remove('found');
+      camHintTxt.textContent = '책을 화면 안에 비추면 알아서 잡아요 · 네모 칸에 맞출 필요 없어요';
+    }
+  }
+
+  let rafT = null, lastDraw = 0;
+  function startOverlay() {
+    if (rafT || !quadCtx) return;
+    const step = t => {
+      rafT = requestAnimationFrame(step);
+      if (t - lastDraw < 32) return;
+      lastDraw = t;
+      drawOverlay();
+    };
+    rafT = requestAnimationFrame(step);
+  }
+  function stopOverlay() {
+    if (rafT) cancelAnimationFrame(rafT);
+    rafT = null; lastDraw = 0;
+  }
+  function drawOverlay() {
+    if (!quadCtx || !S.cam.on) return;
+    const st = camStage.getBoundingClientRect();
+    const W = Math.round(st.width), H = Math.round(st.height);
+    if (!W || !H) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (quadCanvas.width !== Math.round(W * dpr) || quadCanvas.height !== Math.round(H * dpr)) {
+      quadCanvas.width = Math.round(W * dpr); quadCanvas.height = Math.round(H * dpr);
+    }
+    const ctx = quadCtx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const now = performance.now();
+    const tgt = (camDet.quad && now - camDet.at < 1500) ? camDet.quad : null;
+    if (tgt) {
+      if (!disp.quad) disp.quad = tgt.map(p => p.slice());
+      else disp.quad = disp.quad.map((p, i) => [p[0] + (tgt[i][0] - p[0]) * 0.24, p[1] + (tgt[i][1] - p[1]) * 0.24]);
+      disp.alpha = Math.min(1, disp.alpha + 0.1);
+    } else if (disp.alpha > 0) {
+      disp.alpha = Math.max(0, disp.alpha - 0.09);
+      if (disp.alpha === 0) disp.quad = null;
+    }
+    if (disp.quad && disp.alpha > 0.03) {
+      const vw = video.videoWidth || 1, vh = video.videoHeight || 1;
+      const scale = Math.max(W / vw, H / vh);
+      const ox = (W - vw * scale) / 2, oy = (H - vh * scale) / 2;
+      const pts = disp.quad.map(p => [p[0] / 100 * vw * scale + ox, p[1] / 100 * vh * scale + oy]);
+      ctx.save();
+      ctx.globalAlpha = disp.alpha;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(96,146,255,.10)';
+      ctx.fill();
+      ctx.shadowColor = 'rgba(96,150,255,.9)';
+      ctx.shadowBlur = 14;
+      ctx.strokeStyle = '#9CC4FF';
+      ctx.lineWidth = 2.6;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.restore();
+      ctx.save();
+      ctx.globalAlpha = disp.alpha;
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.arc(pts[i][0], pts[i][1], 4.4, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff'; ctx.fill();
+        ctx.lineWidth = 2.2; ctx.strokeStyle = '#5B93FF'; ctx.stroke();
+      }
+      ctx.restore();
+    } else if (S.settings.mode === 'spread') {
+      /* 인식 전: 네모 대신 화면 전체 안내 + 얇은 중앙 분할선만 */
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,.20)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([7, 8]);
+      ctx.beginPath();
+      ctx.moveTo(W / 2, 84);
+      ctx.lineTo(W / 2, H - 250);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   /* ---- motion detection ---- */
@@ -507,12 +831,19 @@
     S.auto.prev = gray;
     S.auto.motion = S.auto.motion * 0.5 + mad * 0.5;
     $('#motionBar').style.transform = 'scaleX(' + Math.min(1, S.auto.motion / 30).toFixed(3) + ')';
+    detectNow();
     autoStateTick();
   }
   function autoStateTick() {
-    if (!S.auto.on || !S.cam.on || S.auto.capturing) return;
+    if (!S.cam.on) return;
     const now = performance.now();
     const m = S.auto.motion;
+    if (S.auto.capturing) {
+      // 저장하는 동안 책장을 넘겼으면 이번 장까지 찍을 수 있게 준비
+      if (m > MOVE_T) S.auto.pendingArm = true;
+      return;
+    }
+    if (!S.auto.on) return;
     if (m > MOVE_T) {
       S.auto.armed = true;
       S.auto.stillSince = 0;
@@ -527,47 +858,96 @@
         autoCapture();
       }
     }
-    if (S.auto.phase === 'shot' && now - S.auto.shootAt > 1700) setPhase('detect');
+    if (S.auto.phase === 'shot' && now - S.auto.shootAt > 1800) setPhase(S.auto.armed ? 'detect' : 'wait');
   }
-  function autoCapture() {
+
+  /* 자동 스캔 촬영 — 카메라 화면을 벗어나지 않고 그 자리에서 저장한다(찰각·찰각·찰각) */
+  async function autoCapture() {
+    if (S.auto.capturing || !S.book) return;
     S.auto.capturing = true;
     S.auto.armed = false;
+    S.auto.pendingArm = false;
     S.auto.stillSince = 0;
     S.auto.shootAt = performance.now();
     setPhase('shot');
-    setTimeout(() => { S.auto.capturing = false; }, 700);
-    doCapture(grabCrop());
+    try {
+      const n = await doCapture('auto');
+      S.auto.saved = (S.book.pageIds || []).length;
+      $('#abTitle').textContent = '찰각 · ' + S.auto.saved + '장째';
+      $('#abSub').textContent = '다음 장을 넘겨 주세요';
+    } catch (e) {
+      console.error(e);
+      toast('저장하지 못했어요: ' + (e && e.message ? e.message : e));
+    } finally {
+      S.auto.capturing = false;
+      if (S.auto.pendingArm) {
+        S.auto.pendingArm = false;
+        S.auto.armed = true;
+        S.auto.stillSince = 0;
+      }
+    }
   }
 
   /* ---- capture ---- */
-  function grabCrop() {
-    const vw = video.videoWidth, vh = video.videoHeight;
-    const stage = camStage.getBoundingClientRect();
-    const g = guideEl.getBoundingClientRect();
-    const scale = Math.max(stage.width / vw, stage.height / vh);
-    const ox = (stage.width - vw * scale) / 2, oy = (stage.height - vh * scale) / 2;
-    let x = (g.left - stage.left - ox) / scale, y = (g.top - stage.top - oy) / scale;
-    let w = g.width / scale, h = g.height / scale;
-    x = clamp(x, 0, vw); y = clamp(y, 0, vh);
-    w = clamp(w, 40, vw - x); h = clamp(h, 40, vh - y);
-    const sc = Math.min(1, 2200 / Math.max(w, h));
+  /* 화면에 보이는 대신 카메라 원본 프레임에서 찍되, 인식된 책 영역만(여유 있게) 잘라낸다 */
+  function grabFrame(quadPct) {
+    const vw = video.videoWidth || 1, vh = video.videoHeight || 1;
+    let q = quadPct;
+    if (!q) q = [[2, 2], [98, 2], [98, 98], [2, 98]];
+    q = q.map(p => [clamp(p[0], 0, 100), clamp(p[1], 0, 100)]);
+    const px = q.map(p => [p[0] / 100 * vw, p[1] / 100 * vh]);
+    const xs = px.map(p => p[0]), ys = px.map(p => p[1]);
+    const x0r = Math.min.apply(null, xs), x1r = Math.max.apply(null, xs);
+    const y0r = Math.min.apply(null, ys), y1r = Math.max.apply(null, ys);
+    const padX = (x1r - x0r) * 0.045 + 10, padY = (y1r - y0r) * 0.045 + 10;
+    const x0 = Math.round(clamp(x0r - padX, 0, vw - 32));
+    const y0 = Math.round(clamp(y0r - padY, 0, vh - 32));
+    const x1 = Math.round(clamp(x1r + padX, x0 + 32, vw));
+    const y1 = Math.round(clamp(y1r + padY, y0 + 32, vh));
+    const cw = Math.max(32, x1 - x0), ch = Math.max(32, y1 - y0);
     const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(w * sc));
-    c.height = Math.max(1, Math.round(h * sc));
-    c.getContext('2d').drawImage(video, x, y, w, h, 0, 0, c.width, c.height);
-    return c;
+    c.width = cw; c.height = ch;
+    c.getContext('2d').drawImage(video, x0, y0, cw, ch, 0, 0, cw, ch);
+    const mapped = px.map(p => [clamp((p[0] - x0) / cw * 100, 0, 100), clamp((p[1] - y0) / ch * 100, 0, 100)]);
+    return { canvas: c, quad: mapped, detected: !!quadPct, vw: vw, vh: vh, crop: [x0, y0, cw, ch] };
   }
-  async function doCapture(canvas) {
-    if (!S.book) { openNewBook(); return; }
+  function currentDetQuad() {
+    const d = S.cam.det;
+    if (!d || !d.quad) return null;
+    if (performance.now() - d.at > 2200) return null;
+    return d.quad;
+  }
+  function buzz(ms) {
+    try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {}
+  }
+  function bumpBadge() {
+    const b = $('#pageCount');
+    if (!b) return;
+    b.classList.remove('bump');
+    void b.offsetWidth;
+    b.classList.add('bump');
+  }
+  async function doCapture(kind) {
+    if (!S.book) { openNewBook(); return 0; }
+    const shot = grabFrame(currentDetQuad());
     flashFx();
     shutterSound();
-    if (S.settings.quickSave) {
-      try {
-        await quickSave(canvas);
-      } catch (e) { console.error(e); toast('저장하지 못했어요: ' + e.message); }
-      return;
+    buzz(kind === 'auto' ? 14 : 10);
+    if (kind === 'auto' || S.settings.quickSave) {
+      const added = await quickSave(shot.canvas, shot.detected ? shot.quad : null);
+      if (added) bumpBadge();
+      if (kind === 'auto') {
+        toast(added + '장째 담았어요 · 다음 장을 넘겨 주세요', 1500);
+      } else {
+        toast(added + '장 저장됨 · 책장을 넘겨 주세요');
+        // 수동으로 찍었으면 같은 페이지를 또 찍지 않게 — 다음 넘김을 기다린다
+        S.auto.armed = false; S.auto.stillSince = 0;
+        if (S.auto.on) { setPhase('shot'); S.auto.shootAt = performance.now(); }
+      }
+      return added;
     }
-    openEdit(canvas);
+    openEdit(shot.canvas, shot.detected ? shot.quad : null);
+    return 0;
   }
 
   /* ---- camera controls ---- */
@@ -647,7 +1027,8 @@
       for (let n = S.cam.timer; n > 0; n--) { cd.textContent = n; await sleep(700); }
       cd.textContent = ''; cd.style.opacity = 0;
     }
-    doCapture(grabCrop());
+    const added = await doCapture('manual');
+    if (added && S.cam.on) { /* 수동 촬영도 바로 저장됐다면 카메라에 그대로 */ }
   });
   $('#camClose').addEventListener('click', () => { stopCamera(); show('s-library'); });
   $('#cfRetry').addEventListener('click', () => startCamera());
@@ -733,21 +1114,24 @@
     const octx = out.getContext('2d');
     const img = octx.createImageData(outW, outH);
     const od = img.data;
+    const rowN = h[6], stepX0 = h[0], stepX1 = h[3], stepXd = h[6];
     for (let y = 0; y < outH; y++) {
+      let nx = h[1] * y + h[2], ny = h[4] * y + h[5], nd = rowN * y + 1;
+      let o = y * outW * 4;
       for (let x = 0; x < outW; x++) {
-        const den = h[6] * x + h[7] * y + 1;
-        const sx = (h[0] * x + h[1] * y + h[2]) / den;
-        const sy = (h[3] * x + h[4] * y + h[5]) / den;
-        if (sx < 0 || sy < 0 || sx > sw - 1.001 || sy > sh - 1.001) continue;
+        const inv = 1 / nd;
+        const sx = nx * inv, sy = ny * inv;
+        nx += stepX0; ny += stepX1; nd += stepXd;
+        if (sx < 0 || sy < 0 || sx > sw - 1.001 || sy > sh - 1.001) { o += 4; continue; }
         const x0 = sx | 0, y0 = sy | 0;
         const fx = sx - x0, fy = sy - y0;
         const i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4;
-        const o = (y * outW + x) * 4;
         const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
         od[o] = sd[i00] * w00 + sd[i10] * w10 + sd[i01] * w01 + sd[i11] * w11;
         od[o + 1] = sd[i00 + 1] * w00 + sd[i10 + 1] * w10 + sd[i01 + 1] * w01 + sd[i11 + 1] * w11;
         od[o + 2] = sd[i00 + 2] * w00 + sd[i10 + 2] * w10 + sd[i01 + 2] * w01 + sd[i11 + 2] * w11;
         od[o + 3] = 255;
+        o += 4;
       }
     }
     octx.putImageData(img, 0, 0);
@@ -781,39 +1165,75 @@
 
     if (filter === 'doc' || filter === 'mono') {
       const gray = new Uint8Array(n);
-      for (let i = 0, j = 0; j < n; i += 4, j++) gray[j] = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+      for (let i = 0, j = 0; j < n; i += 4, j++) gray[j] = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) | 0;
       if (filter === 'doc') {
-        const hist = new Uint32Array(256);
-        for (let j = 0; j < n; j++) hist[gray[j]]++;
-        const loCut = n * 0.02, hiCut = n * 0.02;
-        let acc = 0, lo = 0, hi = 255;
-        for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= loCut) { lo = v; break; } }
-        acc = 0;
-        for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= hiCut) { hi = v; break; } }
-        if (hi - lo < 40) { lo = Math.max(0, lo - 20); hi = Math.min(255, hi + 20); }
-        const gain = 255 / Math.max(30, hi - lo);
-        // 배경을 흰색 쪽으로: 종이(밝은 쪽) 기준 정규화 + 약한 샤픈
-        const blur = new Uint8Array(n);
-        for (let y = 0; y < h; y++) {
-          for (let x = 0; x < w; x++) {
-            let s = 0, c = 0;
-            for (let dy = -1; dy <= 1; dy++) {
-              const yy = y + dy; if (yy < 0 || yy >= h) continue;
-              for (let dx = -1; dx <= 1; dx++) {
-                const xx = x + dx; if (xx < 0 || xx >= w) continue;
-                s += gray[yy * w + xx]; c++;
+        /* 종이(배경) 밝기를 국소적으로 추정해 그 기준으로 나눈다.
+           조명 얼룩·그림자는 지우고, 가는 한글 획은 살린다. */
+        const bgW = Math.max(8, Math.round(w / 14)), bgH = Math.max(8, Math.round(h / 14));
+        const bgC = document.createElement('canvas');
+        bgC.width = bgW; bgC.height = bgH;
+        const bgX = bgC.getContext('2d', { willReadFrequently: true });
+        bgX.drawImage(out, 0, 0, bgW, bgH);
+        let bgD = null;
+        try { bgD = bgX.getImageData(0, 0, bgW, bgH).data; } catch (e) { bgD = null; }
+        const bg = new Float32Array(bgW * bgH);
+        if (bgD) {
+          const raw = new Float32Array(bgW * bgH);
+          for (let i = 0, j = 0; j < raw.length; i += 4, j++) raw[j] = bgD[i] * 0.299 + bgD[i + 1] * 0.587 + bgD[i + 2] * 0.114;
+          for (let y = 0; y < bgH; y++) {
+            for (let x = 0; x < bgW; x++) {
+              let s = 0, c = 0;
+              for (let dy = -1; dy <= 1; dy++) {
+                const yy = y + dy; if (yy < 0 || yy >= bgH) continue;
+                for (let dx = -1; dx <= 1; dx++) {
+                  const xx = x + dx; if (xx < 0 || xx >= bgW) continue;
+                  s += raw[yy * bgW + xx]; c++;
+                }
               }
+              bg[y * bgW + x] = s / c;
             }
-            blur[y * w + x] = s / c;
           }
         }
-        for (let i = 0, j = 0; j < n; i += 4, j++) {
-          let g = (gray[j] - lo) * gain;
-          g += (gray[j] - blur[j]) * 0.55;          // 샤픈
-          const delta = g - gray[j];
-          d[i] = clamp(d[i] + delta * 0.9, 0, 255);
-          d[i + 1] = clamp(d[i + 1] + delta, 0, 255);
-          d[i + 2] = clamp(d[i + 2] + delta * 0.95, 0, 255);
+        const bxi = new Int32Array(w);
+        for (let x = 0; x < w; x++) bxi[x] = Math.min(bgW - 1, (x * bgW / w) | 0);
+        // 중간톤만 살짝 세우는 완만한 S커브 (흰 종이·검은 글씨를 날리지 않게)
+        const LUT = new Uint8Array(256);
+        for (let v = 0; v < 256; v++) {
+          const t = v / 255;
+          const s = t < 0.5 ? 0.5 * Math.pow(t * 2, 1.22) : 1 - 0.5 * Math.pow((1 - t) * 2, 1.22);
+          LUT[v] = Math.round(clamp(s * 255, 0, 255));
+        }
+        const gn = new Uint8Array(n);
+        for (let y = 0; y < h; y++) {
+          const row = Math.min(bgH - 1, (y * bgH / h) | 0) * bgW;
+          for (let x = 0; x < w; x++) {
+            const o = (y * w + x) * 4;
+            const bv = bgD ? Math.max(26, bg[row + bxi[x]]) : 200;
+            const k = 250 / bv;
+            const r = LUT[clamp((d[o] * k) | 0, 0, 255)];
+            const g2 = LUT[clamp((d[o + 1] * k) | 0, 0, 255)];
+            const b2 = LUT[clamp((d[o + 2] * k) | 0, 0, 255)];
+            d[o] = r; d[o + 1] = g2; d[o + 2] = b2;
+            gn[y * w + x] = (r * 3 + g2 * 6 + b2) / 10;
+          }
+        }
+        // 언샤프 — 반경 1, 세기 0.45
+        const bl = new Uint8Array(n);
+        for (let y = 0; y < h; y++) {
+          const y0 = y > 0 ? y - 1 : 0, y1 = y < h - 1 ? y + 1 : h - 1;
+          const r0 = y0 * w, r1 = y * w, r2 = y1 * w;
+          for (let x = 0; x < w; x++) {
+            const x0 = x > 0 ? x - 1 : 0, x1 = x < w - 1 ? x + 1 : w - 1;
+            bl[r1 + x] = (gn[r0 + x0] + gn[r0 + x] + gn[r0 + x1] + gn[r1 + x0] + gn[r1 + x] + gn[r1 + x1] + gn[r2 + x0] + gn[r2 + x] + gn[r2 + x1]) / 9;
+          }
+        }
+        for (let j = 0; j < n; j++) {
+          const delta = (gn[j] - bl[j]) * 0.45;
+          if (!delta) continue;
+          const o = j * 4;
+          d[o] = clamp(d[o] + delta, 0, 255);
+          d[o + 1] = clamp(d[o + 1] + delta, 0, 255);
+          d[o + 2] = clamp(d[o + 2] + delta, 0, 255);
         }
       } else {
         // 적응형 이진화 (적분 이미지 + 국소 평균 - C)
@@ -880,38 +1300,14 @@
   }
 
   /* 페이지 영역 자동 인식: 밝은 영역의 바운딩 박스 (실패하면 null) */
+  /* 페이지 영역 자동 인식 — 실시간 인식기(findPageQuad)를 캔버스에도 그대로 쓴다 */
   function autoDetectQuad(src) {
-    const s = smallOf(src, 260);
-    const w = s.width, h = s.height;
-    const d = s.getContext('2d').getImageData(0, 0, w, h).data;
-    const gray = new Float32Array(w * h);
-    let sum = 0;
-    for (let i = 0, j = 0; j < w * h; i += 4, j++) { const g = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114; gray[j] = g; sum += g; }
-    const mean = sum / (w * h);
-    const th = Math.max(40, mean * 0.86);
-    let top = -1, bot = -1, left = -1, right = -1;
-    const rowMin = w * 0.3, colMin = h * 0.3;
-    for (let y = 0; y < h; y++) {
-      let c = 0;
-      for (let x = 0; x < w; x++) if (gray[y * w + x] > th) c++;
-      if (c > rowMin) { if (top < 0) top = y; bot = y; }
-    }
-    for (let x = 0; x < w; x++) {
-      let c = 0;
-      for (let y = 0; y < h; y++) if (gray[y * w + x] > th) c++;
-      if (c > colMin) { if (left < 0) left = x; right = x; }
-    }
-    if (top < 0 || left < 0) return null;
-    const bw = right - left + 1, bh = bot - top + 1;
-    if (bw < w * 0.25 || bh < h * 0.25) return null;
-    if (bw > w * 0.99 && bh > h * 0.99) return null;
-    const pad = 0.6;
-    return [
-      [clamp((left - pad) / w * 100, 0, 100), clamp((top - pad) / h * 100, 0, 100)],
-      [clamp((right + pad + 1) / w * 100, 0, 100), clamp((top - pad) / h * 100, 0, 100)],
-      [clamp((right + pad + 1) / w * 100, 0, 100), clamp((bot + pad + 1) / h * 100, 0, 100)],
-      [clamp((left - pad) / w * 100, 0, 100), clamp((bot + pad + 1) / h * 100, 0, 100)]
-    ];
+    if (!src || !src.width) return null;
+    try {
+      const r = findPageQuad(src, src.width, src.height);
+      if (r && r.quad) return r.quad;
+    } catch (e) { /* 인식 실패는 직접 조정으로 */ }
+    return null;
   }
 
   function quadAspect(quad, src) {
@@ -928,13 +1324,14 @@
   const pgframe = $('#pgframe'), editCanvas = $('#editCanvas');
   const DEFAULT_QUAD = [[1.5, 1.2], [98.5, 0.9], [98.8, 98.6], [1.2, 98.4]];
 
-  function openEdit(src) {
-    const detected = autoDetectQuad(src);
+  function openEdit(src, quad0) {
+    const found = (quad0 && quad0.length === 4) ? quad0.map(p => p.slice()) : autoDetectQuad(src);
+    const detected = !!found;
     S.edit = {
       src,
-      small: smallOf(src, 900),
-      quad: detected ? detected.map(p => p.slice()) : DEFAULT_QUAD.map(p => p.slice()),
-      detected: !!detected,
+      small: smallOf(src, 1100),
+      quad: detected ? found : DEFAULT_QUAD.map(p => p.slice()),
+      detected: detected,
       filter: S.settings.filter,
       view: 'src',
       split: S.settings.mode === 'spread',
@@ -1189,9 +1586,15 @@
         show('s-pages');
       } else {
         toast(added + '장 저장됨 · 책장을 넘겨 주세요');
-        await openCamera();
-        S.auto.armed = false; S.auto.stillSince = 0;
-        if (S.auto.on && S.cam.on) setPhase('detect');
+        if (S.cam.on) {
+          show('s-camera');
+          S.auto.armed = false; S.auto.stillSince = 0; S.auto.pendingArm = false;
+          if (S.auto.on) setPhase('detect'); else setPhase('off');
+        } else {
+          await openCamera();
+          S.auto.armed = false; S.auto.stillSince = 0;
+          if (S.auto.on && S.cam.on) setPhase('detect');
+        }
       }
     } catch (err) {
       console.error(err);
@@ -1205,9 +1608,12 @@
 
   async function processAndSave(src, quad, opt) {
     const a = quadAspect(quad, src);
-    let outW = Math.round(clamp(src.width * 0.9, 600, 2400));
-    let outH = Math.round(outW * a.h / a.w);
-    if (outH > 3200) { outH = 3200; outW = Math.round(outH * a.w / a.h); }
+    /* 책 영역이 실제로 차지한 소스 픽셀만큼 출력한다 — 확대해 그리고 다시 줄이는 일이 없게 */
+    const capW = opt.fast ? 2000 : 2600;
+    const capLong = opt.fast ? 2800 : 3200;
+    let sc = Math.min(1, capW / Math.max(1, a.w), capLong / Math.max(1, a.h));
+    let outW = Math.max(720, Math.round(a.w * sc));
+    let outH = Math.max(720, Math.round(a.h * sc));
     const warped = warpCanvas(src, quad, outW, outH);
     const filtered = applyOps(warped, opt);
     const parts = [];
@@ -1223,9 +1629,9 @@
     }
     let added = 0;
     for (const c of parts) {
-      const blob = await canvasToBlob(c, 'image/jpeg', 0.86);
+      const blob = await canvasToBlob(c, 'image/jpeg', 0.92);
       const thumbC = smallOf(c, 260);
-      const thumb = await canvasToBlob(thumbC, 'image/jpeg', 0.72);
+      const thumb = await canvasToBlob(thumbC, 'image/jpeg', 0.74);
       const page = {
         id: uid(), bookId: S.book.id, seq: (S.book.pageIds || []).length,
         blob, thumb, size: (blob ? blob.size : 0) + (thumb ? thumb.size : 0),
@@ -1242,14 +1648,13 @@
     return added;
   }
 
-  async function quickSave(canvas) {
-    const detected = autoDetectQuad(canvas);
-    const quad = detected || DEFAULT_QUAD;
+  async function quickSave(canvas, quad0) {
+    const quad = (quad0 && quad0.length === 4) ? quad0 : (autoDetectQuad(canvas) || DEFAULT_QUAD);
     const added = await processAndSave(canvas, quad, {
-      filter: S.settings.filter, curve: 65, shade: 40, split: S.settings.mode === 'spread'
+      filter: S.settings.filter, curve: 65, shade: 40, split: S.settings.mode === 'spread', fast: true
     });
     syncBookAfterSave();
-    toast(added + '장 저장됨 · 다음 장을 넘겨 주세요', 1800);
+    return added;
   }
 
   function syncBookAfterSave() {
@@ -1791,7 +2196,7 @@
     // 테스트/자동화용 (읽기 전용 상태 노출)
     window.__bookscan = {
       S, VERSION,
-      api: { openNewBook, openBook, openCamera, openEdit, runOcr, openPdf, renderLibrary, renderPages, processAndSave, autoDetectQuad, applyOps, warpCanvas, getOcrWorker, dbAll, dbGet, dbPut, dbClear, show, toast, saveEdit, pickFiles }
+      api: { openNewBook, openBook, openCamera, openEdit, runOcr, openPdf, renderLibrary, renderPages, processAndSave, autoDetectQuad, findPageQuad, grabFrame, detectNow, applyOps, warpCanvas, quickSave, getOcrWorker, dbAll, dbGet, dbPut, dbClear, show, toast, saveEdit, pickFiles }
     };
   }
   boot().catch(e => { console.error('boot', e); });

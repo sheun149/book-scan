@@ -91,6 +91,20 @@ button{font-family:inherit}
 .vignette{position:absolute;inset:0;pointer-events:none;z-index:2;
   box-shadow:inset 0 0 150px 46px rgba(0,0,0,.55)}
 
+/* 실시간 책 영역 오버레이 — 고정 네모 대신 인식된 4점에 그린다 */
+.camquad{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none;
+  display:none}
+.cam-stage.live .camquad{display:block}
+.camhint{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(292px + env(safe-area-inset-bottom));
+  z-index:4;display:inline-flex;align-items:center;gap:5px;max-width:330px;
+  padding:6px 12px 6px 9px;border-radius:99px;background:rgba(16,20,28,.66);
+  color:rgba(255,255,255,.86);font-size:10.5px;font-weight:600;letter-spacing:-.1px;
+  backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.12);pointer-events:none;
+  white-space:nowrap;box-shadow:0 6px 16px rgba(0,0,0,.28)}
+.camhint .ico{color:#9CC0FF}
+.camhint.found{background:rgba(16,40,30,.74);border-color:rgba(122,224,172,.35);color:#DFF7EA}
+.camhint.found .ico{color:#7BE0AC}
+
 .viewwrap{position:absolute;left:50%;top:148px;transform:translateX(-50%);width:336px;height:420px;z-index:1}
 .guide{position:absolute;inset:0;pointer-events:none}
 .gframe{position:absolute;inset:0;border:1px solid rgba(255,255,255,.26);border-radius:12px}
@@ -603,9 +617,13 @@ html,body{overflow:clip}
 /* 양면 안내 문구는 프레임 위로 */
 .gmode{bottom:auto;top:-24px}
 
-/* 2면(펼친 책) 가이드는 가로형 — 페이지 두 장 비율(약 1.39)에 맞춘다 */
+/* 회전 수정: 2면(펼친 책) 가이드는 가로형 — 페이지 두 장 비율(약 1.39)에 맞춘다 */
 .viewwrap .guide{inset:auto;left:50%;top:50%;transform:translate(-50%,-50%);width:348px;height:250px}
 .viewwrap .guide .gmode{top:-26px;bottom:auto}
 .viewwrap.single .guide{width:268px;height:394px}
 .viewwrap .guide .gmode{background:rgba(16,20,28,.6);color:#fff;padding:3px 10px;border-radius:99px;
   backdrop-filter:blur(6px);font-weight:700}
+
+/* 찰칵 +1 배지 강조 */
+.thumb-stack .badge.bump{animation:badgeBump .42s cubic-bezier(.2,.8,.2,1)}
+@keyframes badgeBump{0%{transform:scale(1)}34%{transform:scale(1.42);box-shadow:0 0 0 2px #fff,0 0 0 8px rgba(46,107,255,.22)}100%{transform:scale(1)}}
