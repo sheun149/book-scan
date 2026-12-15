@@ -1,5 +1,5 @@
-/* 책 스캔 service worker — 앱 껍데기는 캐시, 문서는 네트워크 우선 */
-const CACHE = 'book-scan-v1';
+/* 책 스캔 service worker — 앱 껍데기는 캐시, 화면·코드는 네트워크 우선 */
+const CACHE = 'book-scan-v2';
 const SHELL = [
   './',
   'index.html',
@@ -11,6 +11,7 @@ const SHELL = [
   'icons/icon-192.png',
   'icons/icon-512.png'
 ];
+const FRESH = ['/', 'index.html', 'styles.css', 'app.js', 'manifest.json', 'sw.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(
@@ -34,19 +35,24 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // 화면 이동은 네트워크 우선(새 버전 바로 반영), 끊기면 캐시
-  if (req.mode === 'navigate') {
+  const path = url.pathname.split('/').pop() || 'index.html';
+  const fresh = req.mode === 'navigate' || FRESH.indexOf(path) >= 0;
+
+  // 화면·코드는 네트워크 우선(새 버전이 바로 반영), 끊겼을 때만 캐시
+  if (fresh) {
     e.respondWith(
       fetch(req).then(res => {
-        const copy = res.clone();
-        caches.open(CACHE).then(c => c.put('index.html', copy)).catch(() => {});
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then(c => c.put(req.mode === 'navigate' ? 'index.html' : req, copy)).catch(() => {});
+        }
         return res;
-      }).catch(() => caches.match('index.html').then(r => r || caches.match('./')))
+      }).catch(() => caches.match(req.mode === 'navigate' ? 'index.html' : req).then(r => r || caches.match('./')))
     );
     return;
   }
 
-  // 정적 자원은 캐시 우선 + 뒤에서 갱신
+  // 폰트·벤더·모델처럼 큰 자원은 캐시 우선 + 뒤에서 갱신
   e.respondWith(
     caches.match(req).then(hit => {
       const net = fetch(req).then(res => {

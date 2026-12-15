@@ -434,6 +434,7 @@
     else if (name === 'NotFoundError' || name === 'OverconstrainedError') msg = '이 기기에서 쓸 수 있는 카메라를 찾지 못했어요. 사진을 불러와 주세요.';
     else if (name === 'NotReadableError') msg = '다른 앱이 카메라를 쓰고 있어요. 그 앱을 닫고 다시 시도해 주세요.';
     else if (name === 'NoAPI') msg = '이 브라우저는 카메라를 지원하지 않아요. 사진을 불러와 스캔해 주세요.';
+    else if (name === 'TimeoutError') msg = '카메라가 응답하지 않아요. 권한 창이 떠 있으면 허용을 눌러 주세요. 사진을 불러와도 똑같이 스캔할 수 있어요.';
     $('#cfMsg').textContent = msg;
     setPhase('nocam');
     syncAutoSwitch();
@@ -441,13 +442,18 @@
 
   async function startCamera() {
     stopCamera();
+    $('#camFallback').hidden = true;
+    camStage.classList.add('nocam');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camFail({ name: 'NoAPI' }); return false; }
     setPhase('idle');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
-      });
+      const stream = await Promise.race([
+        navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+        }),
+        new Promise((_, rej) => setTimeout(() => rej({ name: 'TimeoutError' }), 9000))
+      ]);
       S.cam.stream = stream;
       S.cam.on = true;
       S.cam.track = stream.getVideoTracks()[0];
