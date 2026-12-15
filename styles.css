@@ -602,3 +602,10 @@ html,body{overflow:clip}
 #pgframe{max-width:100%;max-height:100%}
 /* 양면 안내 문구는 프레임 위로 */
 .gmode{bottom:auto;top:-24px}
+
+/* 2면(펼친 책) 가이드는 가로형 — 페이지 두 장 비율(약 1.39)에 맞춘다 */
+.viewwrap .guide{inset:auto;left:50%;top:50%;transform:translate(-50%,-50%);width:348px;height:250px}
+.viewwrap .guide .gmode{top:-26px;bottom:auto}
+.viewwrap.single .guide{width:268px;height:394px}
+.viewwrap .guide .gmode{background:rgba(16,20,28,.6);color:#fff;padding:3px 10px;border-radius:99px;
+  backdrop-filter:blur(6px);font-weight:700}

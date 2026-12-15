@@ -1695,7 +1695,8 @@
     let bytes = 0;
     try { const est = await navigator.storage.estimate(); bytes = est.usage || 0; } catch (e) {}
     const pagesBytes = (await dbAll('pages')).reduce((n, p) => n + (p.size || 0), 0);
-    $('#setStorage').textContent = fmtSize(Math.max(bytes, pagesBytes)) + ' 사용 중 · 페이지 ' + (await dbAll('pages')).length + '장';
+    const n = (await dbAll('pages')).length;
+    $('#setStorage').textContent = '페이지 ' + fmtSize(pagesBytes) + ' · 브라우저 전체 ' + fmtSize(bytes) + ' · ' + n + '장';
     $('#setStorageTag').textContent = '이 기기에만';
   }
   function openSettings() {
@@ -1781,6 +1782,9 @@
     S.auto.hold = S.settings.holdMs;
     S.auto.on = S.settings.autoScan;
     await renderLibrary();
+    try {
+      if (new URLSearchParams(location.search).get('action') === 'scan') setTimeout(openNewBook, 400);
+    } catch (e) {}
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
     }
