@@ -48,15 +48,16 @@ FAKE = r"""
   }
   window.__fakeCam = {
     state: st,
-    setRect(x, y, w, h) { st.rect = [x, y, w, h]; paint(); },
+    setRect(x, y, w, h) { st.rect = [x, y, w, h]; },
     turn() {
       const r = st.rect.slice();
-      st.rect = [r[0] + 80, r[1], r[2], r[3]]; paint();
-      setTimeout(() => { st.rect = [r[0] + 3, r[1], r[2], r[3]]; paint(); }, 260);
+      st.rect = [r[0] + 80, r[1], r[2], r[3]];
+      setTimeout(() => { st.rect = [r[0] + 3, r[1], r[2], r[3]]; }, 260);
     },
     stream() { return cv.captureStream(20); }
   };
   paint();
+  setInterval(paint, 60);          // 카메라처럼 계속 프레임을 내보낸다
   if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => window.__fakeCam.stream();
 })();
 """.replace('__IMG__', IMG_B64)

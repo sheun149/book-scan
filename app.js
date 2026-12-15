@@ -616,6 +616,7 @@
 
     let bestId = 0, bestCount = 0, bx0 = 0, bx1 = 0, by0 = 0, by1 = 0;
     let id = 0;
+    const comps = [];
     for (let s = 0; s < n; s++) {
       if (!mask[s] || lab[s]) continue;
       id++;
@@ -638,22 +639,57 @@
           }
         }
       }
+      if (count >= n * 0.015) comps.push({ id: id, count: count, x0: minX, x1: maxX, y0: minY, y1: maxY });
       if (count > bestCount) { bestCount = count; bestId = id; bx0 = minX; bx1 = maxX; by0 = minY; by1 = maxY; }
     }
-    if (!bestId) return null;
+    if (!bestId || bestCount < n * 0.05) return null;
+
+    /* 2면(펼친 책): 접힘선·그림자로 두 페이지가 따로 잡히면 높이가 비슷하고 옆으로 붙은 덩어리를 합칩니다 */
+    let group = [{ id: bestId, count: bestCount, x0: bx0, x1: bx1, y0: by0, y1: by1 }];
+    if (S.settings.mode === 'spread' && comps.length > 1) {
+      comps.sort((a, b) => b.count - a.count);
+      let grew = true, guard = 0;
+      while (grew && guard++ < 4) {
+        grew = false;
+        for (let i = 0; i < comps.length; i++) {
+          const c = comps[i];
+          if (group.some(g => g.id === c.id)) continue;
+          const ch = c.y1 - c.y0 + 1;
+          if (ch < (by1 - by0 + 1) * 0.45) continue;
+          for (let k = 0; k < group.length; k++) {
+            const g = group[k];
+            const overlap = Math.min(g.y1, c.y1) - Math.max(g.y0, c.y0);
+            const minH = Math.min(g.y1 - g.y0 + 1, ch);
+            const gap = Math.max(0, Math.max(g.x0, c.x0) - Math.min(g.x1, c.x1));
+            if (overlap > minH * 0.55 && gap < dw * 0.07) { group.push(c); grew = true; break; }
+          }
+        }
+      }
+    }
+    if (group.length > 1) {
+      bestCount = 0;
+      bx0 = dw; bx1 = -1; by0 = dh; by1 = -1;
+      for (const g of group) {
+        bestCount += g.count;
+        if (g.x0 < bx0) bx0 = g.x0; if (g.x1 > bx1) bx1 = g.x1;
+        if (g.y0 < by0) by0 = g.y0; if (g.y1 > by1) by1 = g.y1;
+      }
+      if (bestCount < n * 0.05) return null;
+    }
+    const inG = new Uint8Array(id + 1);
+    for (const g of group) inG[g.id] = 1;
     const bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
-    if (bestCount < n * 0.05) return null;
     if (bw < dw * 0.16 || bh < dh * 0.16) return null;
     const fills = (bw > dw * 0.96 && bh > dh * 0.96);
 
-    // 네 꼭짓점: 덩어리 안 극값 픽셀들을 6% 범위에서 평균해 흲들림을 줄인다
+    // 네 꼭짓점: 덩어리 안 극값 픽셀들을 6% 범위에서 평균해 흔들림을 줄인다
     const tol = Math.max(1.6, Math.min(bw, bh) * 0.06);
     const bx = [0, 0, 0, 0], by = [0, 0, 0, 0], bc = [0, 0, 0, 0];
     let s0 = -1e9, s1 = -1e9, s2 = -1e9, s3 = -1e9;
     for (let y = by0; y <= by1; y++) {
       const row = y * dw;
       for (let x = bx0; x <= bx1; x++) {
-        if (lab[row + x] !== bestId) continue;
+        if (!inG[lab[row + x]]) continue;
         const a = -(x + y), b = x - y, c = x + y, d = y - x;
         if (a > s0) s0 = a; if (b > s1) s1 = b; if (c > s2) s2 = c; if (d > s3) s3 = d;
       }
@@ -661,7 +697,7 @@
     for (let y = by0; y <= by1; y++) {
       const row = y * dw;
       for (let x = bx0; x <= bx1; x++) {
-        if (lab[row + x] !== bestId) continue;
+        if (!inG[lab[row + x]]) continue;
         if (-(x + y) >= s0 - tol) { bx[0] += x; by[0] += y; bc[0]++; }
         if (x - y >= s1 - tol) { bx[1] += x; by[1] += y; bc[1]++; }
         if (x + y >= s2 - tol) { bx[2] += x; by[2] += y; bc[2]++; }
@@ -1299,6 +1335,39 @@
     return new Promise(res => canvas.toBlob(b => res(b), type || 'image/jpeg', quality == null ? 0.86 : quality));
   }
 
+  /* 펼친 책 접힘선 위치 — 가운데 근처에서 가장 어두운 세로줄과 그 그림자 폭 */
+  function findGutter(src) {
+    const sw = Math.min(180, src.width);
+    const sc = sw / src.width;
+    const sh = Math.max(40, Math.round(src.height * sc));
+    const c = document.createElement('canvas'); c.width = sw; c.height = sh;
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    let d = null;
+    try { cx.drawImage(src, 0, 0, sw, sh); d = cx.getImageData(0, 0, sw, sh).data; } catch (e) { return { a: 0.5, b: 0.5 }; }
+    const cols = new Float32Array(sw);
+    for (let x = 0; x < sw; x++) {
+      let s = 0;
+      for (let y = 0; y < sh; y++) {
+        const i = (y * sw + x) * 4;
+        s += d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+      }
+      cols[x] = s / sh;
+    }
+    const from = Math.floor(sw * 0.36), to = Math.ceil(sw * 0.64);
+    let mean = 0, cnt = 0;
+    for (let x = from; x <= to; x++) { mean += cols[x]; cnt++; }
+    mean /= Math.max(1, cnt);
+    let bi = -1, bv = 1e9;
+    for (let x = from; x <= to; x++) if (cols[x] < bv) { bv = cols[x]; bi = x; }
+    if (bi < 0 || bv > mean * 0.9) return { a: 0.5, b: 0.5 };
+    /* 그림자 띠 전체를 잘라 내도록 좌우로 늘린다 */
+    let g0 = bi, g1 = bi;
+    const lim = mean * 0.93;
+    while (g0 > from && cols[g0 - 1] < lim) g0--;
+    while (g1 < to && cols[g1 + 1] < lim) g1++;
+    return { a: g0 / sw, b: Math.min(1, (g1 + 1) / sw) };
+  }
+
   /* 페이지 영역 자동 인식: 밝은 영역의 바운딩 박스 (실패하면 null) */
   /* 페이지 영역 자동 인식 — 실시간 인식기(findPageQuad)를 캔버스에도 그대로 쓴다 */
   function autoDetectQuad(src) {
@@ -1618,11 +1687,15 @@
     const filtered = applyOps(warped, opt);
     const parts = [];
     if (opt.split) {
-      const half = Math.floor(filtered.width / 2);
-      const left = document.createElement('canvas'); left.width = half; left.height = filtered.height;
-      left.getContext('2d').drawImage(filtered, 0, 0, half, filtered.height, 0, 0, half, filtered.height);
-      const right = document.createElement('canvas'); right.width = filtered.width - half; right.height = filtered.height;
-      right.getContext('2d').drawImage(filtered, half, 0, filtered.width - half, filtered.height, 0, 0, filtered.width - half, filtered.height);
+      /* 접힘선(가운데 그림자)을 찾아 그 자리에서 나누고, 그림자 띠는 잘라 낸다 */
+      const g = findGutter(warped);
+      const c1 = Math.max(1, Math.round(filtered.width * clamp(g.a, 0.3, 0.7)));
+      const c2 = Math.max(c1, Math.min(filtered.width, Math.round(filtered.width * clamp(g.b, g.a, 0.7))));
+      const left = document.createElement('canvas'); left.width = c1; left.height = filtered.height;
+      left.getContext('2d').drawImage(filtered, 0, 0, c1, filtered.height, 0, 0, c1, filtered.height);
+      const rw = Math.max(1, filtered.width - c2);
+      const right = document.createElement('canvas'); right.width = rw; right.height = filtered.height;
+      right.getContext('2d').drawImage(filtered, c2, 0, rw, filtered.height, 0, 0, rw, filtered.height);
       parts.push(left, right);
     } else {
       parts.push(filtered);
