@@ -460,7 +460,7 @@
       const caps = (S.cam.track && S.cam.track.getCapabilities) ? S.cam.track.getCapabilities() : {};
       S.cam.torchCap = !!caps.torch;
       video.srcObject = stream;
-      try { await video.play(); } catch (e) { /* 자동재생 실패해도 프레임은 온다 */ }
+      try { await Promise.race([video.play(), sleep(1500)]); } catch (e) { /* 자동재생 실패해도 프레임은 온다 */ }
       camStage.classList.remove('nocam');
       camStage.classList.add('live');
       $('#camFallback').hidden = true;
