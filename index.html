@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"/>
+<meta name="theme-color" content="#0B0D10"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="description" content="책장을 넘기기만 하면 알아서 찍히는 책 스캐너 — 자동 넘김 스캔, 4점 원근 보정, 한글 OCR, PDF 내보내기"/>
+<title>책 스캔</title>
+<link rel="manifest" href="manifest.json"/>
+<link rel="icon" href="icons/icon-192.png" sizes="192x192"/>
+<link rel="apple-touch-icon" href="icons/icon-180.png"/>
+<link rel="stylesheet" href="styles.css"/>
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- ============ CAMERA ============ -->
+  <section class="screen" id="s-camera">
+    <div class="cam-stage nocam" id="camStage">
+      <video id="cam" playsinline muted autoplay></video>
+      <div class="viewwrap" id="viewwrap">
+        <div class="guide" id="guide">
+          <div class="gframe"></div>
+          <div class="gdiv"></div>
+          <i class="gc tl"></i><i class="gc tr"></i><i class="gc bl"></i><i class="gc br"></i>
+          <div class="gmode" id="gmode">양면 2페이지 · 자동 인식</div>
+        </div>
+      </div>
+      <div class="vignette"></div>
+      <div class="cam-motion" id="motionBar"></div>
+      <div class="camfallback" id="camFallback">
+        <div class="cf-card">
+          <div class="cf-ic"><span class="ico" data-i="camera"></span></div>
+          <b>카메라를 열 수 없어요</b>
+          <span id="cfMsg">권한이 막혔거나 PC예요. 사진을 불러와도 스캔·보정·OCR·PDF를 똑같이 쓸 수 있어요.</span>
+          <button class="btn primary" id="cfPick"><span class="ico" data-i="image"></span>사진 불러오기</button>
+          <button class="btn ghost" id="cfRetry"><span class="ico" data-i="refresh"></span>카메라 다시 시도</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="cam-top">
+      <div class="sbar light"></div>
+      <div class="cam-bar">
+        <button class="cbtn" id="camClose" aria-label="닫기"><span class="ico" data-i="close"></span></button>
+        <div class="cam-title">
+          <b>새 스캔</b>
+          <span id="camBook">스캔할 책을 골라 주세요</span>
+        </div>
+        <button class="cbtn on" id="btnFlash" aria-label="플래시"><span class="ico" data-i="flash"></span></button>
+        <button class="cbtn" id="btnTimer" aria-label="타이머"><span class="ico" data-i="timer"></span><em id="timerNum">끔</em></button>
+      </div>
+
+      <div class="autobadge off" id="autoBadge">
+        <span class="ab-ic" id="abIc"><span class="ico s16" data-i="scan"></span></span>
+        <div class="ab-t">
+          <b id="abTitle">카메라를 준비하는 중</b>
+          <span id="abSub">잠시만요</span>
+          <div class="ab-track"><i id="abBar"></i></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cam-foot">
+      <div class="autocard on" id="autocard">
+        <div class="ac-row">
+          <div class="ac-ic"><span class="ico s18" data-i="scan"></span></div>
+          <div class="ac-t">
+            <b>자동 스캔</b>
+            <span>펼쳐 두고 넘기기만 하면 알아서 찍어요</span>
+          </div>
+          <button class="switch on" id="autoSwitch" role="switch" aria-checked="true"><i></i></button>
+        </div>
+        <div class="ac-row chips">
+          <span class="ac-lbl">정지 확인</span>
+          <div class="chipset" id="holdChips">
+            <button class="hchip on" data-ms="800">0.8초</button>
+            <button class="hchip" data-ms="1200">1.2초</button>
+            <button class="hchip" data-ms="2000">2초</button>
+          </div>
+          <button class="testbtn" id="testBtn"><span class="ico s14" data-i="play"></span>넘김 테스트</button>
+        </div>
+      </div>
+
+      <div class="cam-bottom">
+        <div class="frow">
+          <button class="fchip pick" id="pickBtn"><span class="ico s14" data-i="image"></span>사진</button>
+          <button class="fchip" data-f="orig">원본</button>
+          <button class="fchip on" data-f="doc">문서 선명</button>
+          <button class="fchip" data-f="mono">흑백</button>
+          <button class="limitpill" id="limitPill"><span class="ico s14" data-i="info"></span>약식 보정</button>
+        </div>
+        <div class="srow">
+          <button class="thumb-stack" id="thumbsBtn" aria-label="스캔한 페이지">
+            <span class="mini" id="thumbMini"><span class="ico s16" data-i="books"></span></span>
+            <span class="badge" id="pageCount">0</span>
+          </button>
+          <button class="shutter" id="shutter" aria-label="촬영"><span></span></button>
+          <button class="modebtn on" id="modeBtn">
+            <span class="ico" data-i="spread"></span>
+            <span id="modeTxt">2면</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="flash" id="flashFx"></div>
+    <div class="countdown" id="countdown"></div>
+  </section>
+
+  <!-- ============ EDIT ============ -->
+  <section class="screen" id="s-edit">
+    <div class="sbar"></div>
+    <header class="hdr">
+      <button class="icbtn" id="editBack" aria-label="뒤로"><span class="ico" data-i="back"></span></button>
+      <div class="hdr-c"><b>페이지 보정</b><span id="editMeta">1 / 1 · 양면</span></div>
+      <button class="hdr-act" id="editDone">다음</button>
+    </header>
+
+    <div class="stage" id="editStage">
+      <div class="pgframe" id="pgframe">
+        <div class="pgimg" id="pgimg">
+          <canvas id="editCanvas"></canvas>
+        </div>
+        <svg class="quad" id="quad" viewBox="0 0 100 100" preserveAspectRatio="none">
+          <path id="qshade" fill="rgba(10,15,25,.22)" fill-rule="evenodd" d=""></path>
+          <polygon id="qpoly" fill="none" stroke="#3B7BFF" stroke-width="1.6" vector-effect="non-scaling-stroke"></polygon>
+        </svg>
+        <div class="corner" data-c="0"></div>
+        <div class="corner" data-c="1"></div>
+        <div class="corner" data-c="2"></div>
+        <div class="corner" data-c="3"></div>
+        <div class="splitline" id="splitline"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="grab"></div>
+      <div class="prow">
+        <span class="plabel">원근 보정</span>
+        <div style="display:flex;gap:5px">
+          <button class="pill" id="splitPill" style="background:#F1F3F7;color:#7B8697"><span class="ico" data-i="split"></span>양면 분할</button>
+          <button class="pill ok" id="detectPill"><span class="ico" data-i="check"></span>4점 자동 인식</button>
+        </div>
+      </div>
+      <div class="slider">
+        <div class="sl-top"><span>곡면 펴기 <em class="badge">약식</em></span><b id="curveVal">65%</b></div>
+        <input type="range" id="curve" min="0" max="100" value="65" aria-label="곡면 펴기">
+      </div>
+      <div class="slider">
+        <div class="sl-top"><span>그림자 완화</span><b id="shadeVal">40%</b></div>
+        <input type="range" id="shade" min="0" max="100" value="40" aria-label="그림자 완화">
+      </div>
+      <div class="hint">
+        <span class="ico s14" data-i="info"></span>
+        <span>딥러닝 곡면 펴기·손가락 지우기는 <b>밝기·원근 기반 약식 보정</b>이에요. AI API를 붙이면 정식 지원할 수 있어요.</span>
+      </div>
+      <div class="prow" style="margin-bottom:5px">
+        <span class="plabel">필터</span>
+        <span class="plabel-sub">찍은 뒤에도 바꿀 수 있어요</span>
+      </div>
+      <div class="filters">
+        <button class="fitem" data-f="orig"><span class="ft"><canvas class="ftc" width="71" height="100"></canvas></span>원본</button>
+        <button class="fitem on" data-f="doc"><span class="ft f-doc"><canvas class="ftc" width="71" height="100"></canvas></span>문서 선명</button>
+        <button class="fitem" data-f="mono"><span class="ft f-mono"><canvas class="ftc" width="71" height="100"></canvas></span>흑백</button>
+      </div>
+      <div class="pfoot">
+        <button class="btn ghost" id="retake"><span class="ico" data-i="camera"></span>다시 찍기</button>
+        <button class="btn primary" id="savePage">저장</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ PAGES ============ -->
+  <section class="screen" id="s-pages">
+    <div class="sbar"></div>
+    <header class="hdr">
+      <button class="icbtn" id="pagesBack" aria-label="뒤로"><span class="ico" data-i="back"></span></button>
+      <div class="hdr-t"><b>스캔한 페이지</b><span id="pagesSub">아직 스캔한 페이지가 없어요</span></div>
+      <button class="hdr-act" id="orderBtn">정렬</button>
+      <button class="icbtn" id="bookMenu" aria-label="책 설정"><span class="ico" data-i="more"></span></button>
+    </header>
+
+    <div class="pages-body">
+      <div class="bookstrip">
+        <span class="mini-cover" id="bsCover"></span>
+        <div class="bs-t">
+          <b id="bookTitle">새 책</b>
+          <span id="bsMeta">0장 · 0MB</span>
+        </div>
+        <span class="tag" id="bsTag">내 책</span>
+      </div>
+
+      <div class="grid" id="pageGrid"></div>
+
+      <div class="textcard" id="textCard" hidden>
+        <div class="tc-h">
+          <span class="ico s16" data-i="text"></span>
+          <span>텍스트 추출 <b id="textCount">0장 중 0장</b></span>
+          <span class="r" id="textWhen"></span>
+        </div>
+        <div class="snippet" id="textSnippet"></div>
+        <div class="tc-f">
+          <button id="seeText"><span class="ico" data-i="text"></span>추출 텍스트 보기</button>
+          <button id="quickPdf"><span class="ico" data-i="pdf"></span>PDF 저장</button>
+        </div>
+      </div>
+
+      <button class="addpage" id="addPages"><span class="ico s16" data-i="plus"></span>페이지 더 찍기</button>
+    </div>
+
+    <div class="bottom-actions">
+      <button class="btn lite" id="ocrBtn"><span class="ico" data-i="text"></span>텍스트 추출</button>
+      <button class="btn primary" id="pdfBtn"><span class="ico" data-i="pdf"></span>PDF로 내보내기</button>
+    </div>
+  </section>
+
+  <!-- ============ LIBRARY ============ -->
+  <section class="screen on" id="s-library">
+    <div class="sbar"></div>
+    <header class="hdr" style="height:60px;padding-left:18px">
+      <div><div class="hdrtitle">내 서재</div></div>
+      <div class="hdr-icons">
+        <button class="icbtn" id="libSearchBtn" aria-label="검색"><span class="ico" data-i="search"></span></button>
+        <button class="icbtn" id="libMoreBtn" aria-label="더보기"><span class="ico" data-i="more"></span></button>
+      </div>
+    </header>
+
+    <div class="lib-body">
+      <div class="statcard zero" id="statCard">
+        <div class="sc-top">
+          <div class="sc-l"><span>이번 달 스캔</span><b><span id="statPages">0</span><em>장</em></b></div>
+          <div class="sc-r">책 <span id="statBooks">0</span>권<br/>용량 <span id="statSize">0MB</span></div>
+        </div>
+        <div class="bars" id="statBars">
+          <i style="height:0%"></i><i style="height:0%"></i><i style="height:0%"></i>
+          <i style="height:0%"></i><i style="height:0%"></i><i style="height:0%"></i><i style="height:0%"></i>
+        </div>
+      </div>
+
+      <button class="scancta" id="libScan"><span class="ico" data-i="camera"></span>새로 스캔</button>
+
+      <div class="folders" id="folderBar">
+        <button class="fold on" data-folder="">전체</button>
+        <button class="fold" data-folder="한약">한약</button>
+        <button class="fold" data-folder="업무">업무</button>
+        <button class="fold" data-folder="개인">개인</button>
+      </div>
+
+      <div class="sec-h"><b id="listTitle">최근 스캔</b><span class="r" id="listCount">0권</span></div>
+
+      <div id="bookList"></div>
+
+      <div class="emptycard" id="emptyCard">
+        <div class="eic"><span class="ico" data-i="books"></span></div>
+        <b>아직 스캔한 책이 없어요</b>
+        <p>책을 펼쳐 두고 넘기기만 하면 자동으로 찍히고, 4점 원근 보정과 한글 OCR까지 한 번에 돼요.</p>
+        <button class="btn primary" id="emptyScan"><span class="ico" data-i="camera"></span>＋ 새 책 스캔</button>
+      </div>
+
+      <div class="probanner" id="proBanner">
+        <span class="pb-ic"><span class="ico s18" data-i="sparkle"></span></span>
+        <div>
+          <b>Pro — 무제한 OCR · 고화질 PDF</b>
+          <span id="proSub">지금은 무료로 전부 쓸 수 있어요 · 이번 달 OCR 0장</span>
+        </div>
+        <span class="ico s16" data-i="next"></span>
+      </div>
+
+      <div class="limitnote">
+        <span class="ico s14" data-i="info"></span>
+        <span><b>웹앱 한계:</b> 딥러닝 곡면 펴기·손가락 지우기는 약식 보정으로 대신하고, OCR은 브라우저 모델이라 조명에 따라 오타가 날 수 있어요.</span>
+      </div>
+    </div>
+
+    <nav class="tabbar">
+      <button id="tabScan"><span class="ico" data-i="camera"></span>스캔</button>
+      <button class="on" id="tabLib"><span class="ico" data-i="books"></span>서재</button>
+      <button id="tabMore"><span class="ico" data-i="more"></span>더보기</button>
+    </nav>
+  </section>
+
+  <!-- ============ SHEETS ============ -->
+  <div class="scrim" id="scrim"></div>
+
+  <div class="sheet" id="sheetOcr">
+    <div class="grab"></div>
+    <div class="sheet-h">
+      <span class="sh-ic"><span class="ico s18" data-i="text"></span></span>
+      <div class="t"><b>텍스트 추출 결과</b><span id="ocrSub">한국어·한자 OCR · 브라우저에서 처리</span></div>
+      <button class="icbtn" data-close aria-label="닫기"><span class="ico" data-i="close"></span></button>
+    </div>
+    <div class="ocrprog" id="ocrProg" hidden>
+      <div class="op-top"><span class="spin"></span><span id="ocrPhase">언어 모델을 준비하는 중</span><span class="pct" id="ocrPct">0%</span></div>
+      <div class="op-bar"><i id="ocrBar"></i></div>
+      <div class="op-sub" id="ocrNote">처음 한 번은 한국어·한자 모델(약 11MB)을 내려받아요. 그다음부터는 바로 시작해요.</div>
+    </div>
+    <div class="seg" id="ocrSeg">
+      <button class="on" data-v="all">전체 텍스트</button>
+      <button data-v="page">페이지별</button>
+    </div>
+    <div class="ocrtext" id="ocrText"></div>
+    <div class="sheetnote">
+      <span class="ico s14" data-i="info"></span>
+      <span>조명·종이 재질·한자 획 때문에 오타가 생길 수 있어요. 저장 전에 한 번만 훑어 주세요.</span>
+    </div>
+    <div class="sheet-f">
+      <button class="btn ghost" id="ocrCopy" style="flex:1" disabled><span class="ico" data-i="copy"></span>복사</button>
+      <button class="btn ghost" id="ocrTxt" style="flex:1" disabled><span class="ico" data-i="download"></span>txt 저장</button>
+      <button class="btn primary" id="ocrPdf" style="flex:1.1"><span class="ico" data-i="pdf"></span>PDF로</button>
+    </div>
+  </div>
+
+  <div class="sheet" id="sheetPdf">
+    <div class="grab"></div>
+    <div class="sheet-h">
+      <span class="sh-ic"><span class="ico s18" data-i="pdf"></span></span>
+      <div class="t"><b>PDF로 내보내기</b><span id="pdfSub">0장을 한 파일로 묶어요</span></div>
+      <button class="icbtn" data-close aria-label="닫기"><span class="ico" data-i="close"></span></button>
+    </div>
+    <div class="field">
+      <label for="pdfName">파일 이름</label>
+      <div class="inp"><input id="pdfName" type="text" autocomplete="off" spellcheck="false"/></div>
+    </div>
+    <div class="optrow">
+      <span class="k">페이지 크기</span>
+      <div class="miniseg" id="sizeSeg"><button class="on" data-v="a4">A4</button><button data-v="fit">원본 비율</button></div>
+    </div>
+    <div class="optrow">
+      <span class="k">화질</span>
+      <div class="miniseg" id="qSeg">
+        <button class="on" data-v="std">표준</button><button data-v="high">고화질<span class="ico s14" data-i="lock"></span></button>
+      </div>
+    </div>
+    <div class="optrow">
+      <span class="k">페이지</span>
+      <span class="v">전체 <span id="pdfPages">0</span>장 <span class="sub" id="pdfSplitNote">· 양면 분할 적용</span></span>
+    </div>
+    <div class="estimate">
+      <span class="ico s16" data-i="check"></span>
+      <span id="pdfEstimate"><b>A4 · 표준 화질</b> · 약 0MB 예상</span>
+    </div>
+    <div class="sheet-f" style="padding-top:14px">
+      <button class="btn primary" id="makePdf" style="flex:1"><span class="ico" data-i="pdf"></span>PDF 만들기</button>
+    </div>
+  </div>
+
+  <div class="sheet" id="sheetNew">
+    <div class="grab"></div>
+    <div class="sheet-h">
+      <span class="sh-ic"><span class="ico s18" data-i="plus"></span></span>
+      <div class="t"><b>새 책</b><span>책마다 따로 모아 두고 PDF로 묶어요</span></div>
+      <button class="icbtn" data-close aria-label="닫기"><span class="ico" data-i="close"></span></button>
+    </div>
+    <div class="field">
+      <label for="newTitle">책 제목</label>
+      <div class="inp"><input id="newTitle" type="text" placeholder="예: 30처방으로 보는 한방병리" autocomplete="off"/></div>
+    </div>
+    <div class="folderpick" id="newFolder">
+      <button class="on" data-folder="">분류 없음</button>
+      <button data-folder="한약">한약</button>
+      <button data-folder="업무">업무</button>
+      <button data-folder="개인">개인</button>
+    </div>
+    <div class="sheet-f">
+      <button class="btn ghost" data-close style="flex:0 0 92px">취소</button>
+      <button class="btn primary" id="newStart" style="flex:1"><span class="ico" data-i="camera"></span>스캔 시작</button>
+    </div>
+  </div>
+
+  <div class="sheet" id="sheetBook">
+    <div class="grab"></div>
+    <div class="sheet-h">
+      <span class="sh-ic"><span class="ico s18" data-i="books"></span></span>
+      <div class="t"><b id="bmTitle">책 설정</b><span id="bmSub">0장</span></div>
+      <button class="icbtn" data-close aria-label="닫기"><span class="ico" data-i="close"></span></button>
+    </div>
+    <div class="field">
+      <label for="bmName">책 제목</label>
+      <div class="inp"><input id="bmName" type="text" autocomplete="off"/></div>
+    </div>
+    <div class="folderpick" id="bmFolder">
+      <button class="on" data-folder="">분류 없음</button>
+      <button data-folder="한약">한약</button>
+      <button data-folder="업무">업무</button>
+      <button data-folder="개인">개인</button>
+    </div>
+    <div class="actlist">
+      <button class="actrow" id="bmSave"><span class="ico s18" data-i="check"></span>제목·분류 저장</button>
+      <button class="actrow" id="bmPdf"><span class="ico s18" data-i="pdf"></span>이 책 PDF로 내보내기</button>
+      <button class="actrow danger" id="bmDelete"><span class="ico s18" data-i="trash"></span>이 책 삭제</button>
+    </div>
+    <div class="sheet-f"><button class="btn ghost" data-close style="flex:1">닫기</button></div>
+  </div>
+
+  <div class="sheet" id="sheetMore">
+    <div class="grab"></div>
+    <div class="sheet-h">
+      <span class="sh-ic"><span class="ico s18" data-i="gear"></span></span>
+      <div class="t"><b>설정</b><span>스캔 기본값 · 저장 공간 · 설치</span></div>
+      <button class="icbtn" data-close aria-label="닫기"><span class="ico" data-i="close"></span></button>
+    </div>
+    <div class="setrow">
+      <div class="k"><b>자동 스캔</b><span>새 스캔을 열 때 자동 넘김 감지 켜기</span></div>
+      <button class="switch on" id="setAuto" role="switch" aria-checked="true"><i></i></button>
+    </div>
+    <div class="setrow">
+      <div class="k"><b>셔터음</b><span>자동 촬영 때 짧은 소리</span></div>
+      <button class="switch on" id="setSound" role="switch" aria-checked="true"><i></i></button>
+    </div>
+    <div class="setrow">
+      <div class="k"><b>바로 저장</b><span>편집 화면 없이 자동 인식·필터 그대로 저장 (연속 스캔용)</span></div>
+      <button class="switch" id="setQuick" role="switch" aria-checked="false"><i></i></button>
+    </div>
+    <div class="setrow">
+      <div class="k"><b>정지 확인</b><span>넘긴 뒤 몇 초 멈추면 찍을지</span></div>
+      <div class="miniseg" id="setHold">
+        <button class="on" data-ms="800">0.8초</button><button data-ms="1200">1.2초</button><button data-ms="2000">2초</button>
+      </div>
+    </div>
+    <div class="setrow">
+      <div class="k"><b>저장 공간</b><span id="setStorage">사용량 계산 중</span></div>
+      <span class="tag" id="setStorageTag">IndexedDB</span>
+    </div>
+    <div class="actlist" style="margin-top:8px">
+      <button class="actrow" id="setInstall"><span class="ico s18" data-i="install"></span>홈 화면에 설치<span class="sub" id="installState">앱으로 열기</span></button>
+      <button class="actrow" id="setClear"><span class="ico s18" data-i="trash"></span>모든 책·페이지 삭제</button>
+    </div>
+    <div class="sheetnote" style="padding:6px 20px 0">
+      <span class="ico s14" data-i="info"></span>
+      <span>스캔한 사진과 텍스트는 이 기기 브라우저(IndexedDB)에만 저장돼요. 서버로 보내지 않아요. 버전 <span id="appVer">1.0.0</span></span>
+    </div>
+    <div class="sheet-f"><button class="btn ghost" data-close style="flex:1">닫기</button></div>
+  </div>
+
+  <div class="sheet" id="sheetPage">
+    <div class="grab"></div>
+    <div class="sheet-h">
+      <span class="sh-ic"><span class="ico s18" data-i="image"></span></span>
+      <div class="t"><b id="pvTitle">1페이지</b><span id="pvMeta">0KB</span></div>
+      <button class="icbtn" data-close aria-label="닫기"><span class="ico" data-i="close"></span></button>
+    </div>
+    <div class="ocrtext" id="pvText" style="font-family:'Pretendard',sans-serif"></div>
+    <div class="sheet-f">
+      <button class="btn ghost" id="pvOcr" style="flex:1"><span class="ico" data-i="text"></span>이 장만 OCR</button>
+      <button class="btn ghost" id="pvDel" style="flex:0 0 96px;color:#D92D20"><span class="ico" data-i="trash"></span>삭제</button>
+    </div>
+  </div>
+
+  <div class="sheet" id="sheetConfirm">
+    <div class="grab"></div>
+    <div class="sheet-h">
+      <span class="sh-ic" style="background:#FEF3F2;color:#D92D20"><span class="ico s18" data-i="trash"></span></span>
+      <div class="t"><b id="cfTitle">정말 삭제할까요?</b><span id="cfBody">되돌릴 수 없어요</span></div>
+      <button class="icbtn" data-close aria-label="닫기"><span class="ico" data-i="close"></span></button>
+    </div>
+    <div class="sheet-f" style="padding-top:6px">
+      <button class="btn ghost" data-close style="flex:1">취소</button>
+      <button class="btn primary" id="cfYes" style="flex:1;background:#D92D20;box-shadow:0 8px 18px rgba(217,45,32,.25)">삭제</button>
+    </div>
+  </div>
+
+  <input type="file" id="fileInput" accept="image/*" multiple hidden/>
+  <div class="toast" id="toast"></div>
+</div>
+
+<script src="vendor/jspdf.umd.min.js"></script>
+<script src="vendor/tesseract/tesseract.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
