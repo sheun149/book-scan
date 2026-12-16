@@ -973,7 +973,7 @@
       const added = await quickSave(shot.canvas, shot.detected ? shot.quad : null);
       if (added) bumpBadge();
       if (kind === 'auto') {
-        toast(added + '장째 담았어요 · 다음 장을 넘겨 주세요', 1500);
+        toast(added + '장 담았어요 · 다음 장을 넘겨 주세요', 1500);
       } else {
         toast(added + '장 저장됨 · 책장을 넘겨 주세요');
         // 수동으로 찍었으면 같은 페이지를 또 찍지 않게 — 다음 넘김을 기다린다
