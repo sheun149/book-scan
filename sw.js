@@ -1,5 +1,5 @@
 /* 책 스캔 service worker — 앱 껍데기는 캐시, 화면·코드는 네트워크 우선 */
-const CACHE = 'book-scan-v3';
+const CACHE = 'book-scan-v4';
 const SHELL = [
   './',
   'index.html',

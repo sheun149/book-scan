@@ -22,9 +22,14 @@
     <div class="cam-stage nocam" id="camStage">
       <video id="cam" playsinline muted autoplay></video>
       <div class="vignette"></div>
-      <canvas class="camquad" id="camQuad" aria-hidden="true"></canvas>
+      <div class="camguide" id="camGuide" aria-hidden="true">
+        <div class="gframe"></div>
+        <i class="gc tl"></i><i class="gc tr"></i><i class="gc bl"></i><i class="gc br"></i>
+        <div class="gdiv"></div>
+        <div class="glabel" id="guideLabel">좌·우 페이지가 각각 저장돼요</div>
+      </div>
       <div class="camhint" id="camHint" hidden>
-        <span class="ico s14" data-i="scan"></span><span id="camHintTxt">책을 화면 안에 비추면 알아서 잡아요 · 네모 칸에 맞출 필요 없어요</span>
+        <span class="ico s14" data-i="scan"></span><span id="camHintTxt">네모 칸에 책을 맞추고 넘기면 자동으로 찍혀요</span>
       </div>
       <div class="cam-motion" id="motionBar"></div>
       <div class="camfallback" id="camFallback" hidden>
