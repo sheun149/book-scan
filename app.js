@@ -523,6 +523,10 @@
       syncAutoSwitch();
       if (S.auto.on) setPhase('wait'); else setPhase('off');
       layoutCamGuide();
+      /* 웹폰트가 늦게 붙으면 위아래 판 높이가 살짝 달라진다 — 한 번 더 맞춘다 */
+      try {
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (S.cam.on) layoutCamGuide(); });
+      } catch (e) {}
       startLoop();
       updateCamHint();
       return true;
